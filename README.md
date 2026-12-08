@@ -35,7 +35,10 @@ goat-cast/
 ├── img/
 │   ├── icon.png                                 # Suite launcher icon (200x200)
 │   ├── icon_pub_32px.png / 96px / 200px.png     # Transmitter / Publisher multi-DPI window & taskbar icons
-│   └── icon_sub_32px.png / 96px / 200px.png     # Receiver / Subscriber multi-DPI window & taskbar icons
+│   ├── icon_sub_32px.png / 96px / 200px.png     # Receiver / Subscriber multi-DPI window & taskbar icons
+│   ├── demo-launcher.png                        # Screenshot: Interactive Demo Suite Launcher
+│   ├── demo-transmitter.png                     # Screenshot: Transmitter / Publisher GUI streaming SKYDIO-01
+│   └── demo-receiver.png                        # Screenshot: 3-Panel Receiver GUI (Video + Map + MISB KLV)
 ├── samples/                                     # Output folder for optional synthetic .ts generator clips
 └── src/
     ├── main/java/
@@ -279,6 +282,8 @@ Or run with no arguments to open the interactive Demo Suite Launcher:
 java -jar target/goat-cast-1.0.0-all.jar
 ```
 
+![GOAT-Cast Demo Suite Launcher](img/demo-launcher.png)
+
 ### Demo 1: Transmitter Demo (`GoatCastTransmitterDemo`)
 
 #### GUI Mode
@@ -286,6 +291,8 @@ java -jar target/goat-cast-1.0.0-all.jar
 ```bash
 java -jar target/goat-cast-1.0.0-all.jar tx
 ```
+
+![GOAT-Cast Transmitter Demo](img/demo-transmitter.png)
 
 1. By default, **TS File Path** points to `data/baltic_recon_demo_short.ts` (`SKYDIO-01`, 1280x720 H.264 + 47 MISB KLV tags). You can also browse to any other STANAG 4609 `.ts` file, or click **Generate Sample .ts** to synthesize an orbiting MQ-9A `REAPER-11` clip (`samples/reaper11-demo.ts`).
 2. Enter your GOAT Zenoh router mTLS endpoint (e.g. `tls/127.0.0.1:7447`), `Root CA`, `Client Cert`, and `Client Key` (or click **Start Local mTLS Test Router (:7447)** for local testing).
@@ -312,6 +319,8 @@ Add `--idr-only` to publish only ~1 Hz self-contained IDR keyframes on the TS to
 ```bash
 java -jar target/goat-cast-1.0.0-all.jar rx
 ```
+
+![GOAT-Cast 3-Panel Receiver Demo](img/demo-receiver.png)
 
 Configure the Zenoh mTLS endpoint, video key expression (`volatile/your-long-awful-uid/g6/stream/fmv/ts/v1/*`), companion KLV key (`volatile/your-long-awful-uid/g6/stream/fmv/klv/v1/*`), and client certificates (`certs/ca.pem`, `certs/receiver.pem`, `certs/receiver.key`), then click **Connect & Subscribe**:
 

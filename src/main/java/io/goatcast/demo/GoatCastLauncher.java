@@ -82,11 +82,13 @@ public final class GoatCastLauncher {
         JLabel title = new JLabel("GOAT-Cast (Pure-Java STANAG 4609 over Zenoh mTLS)");
         title.setForeground(new Color(56, 189, 248));
         title.setFont(new Font("SansSerif", Font.BOLD, 15));
+        title.setBorder(new EmptyBorder(0, 4, 0, 4));
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel sub = new JLabel("Select a developer reference demo to launch:");
+        JLabel sub = new JLabel("Select a developer reference demo to launch:", javax.swing.SwingConstants.CENTER);
         sub.setForeground(new Color(148, 163, 184));
         sub.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        sub.setMaximumSize(new Dimension(460, 24));
         sub.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         JButton txBtn = launcherBtn("1. Open Transmitter Demo (.ts -> GOAT Zenoh mTLS)",

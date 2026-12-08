@@ -155,7 +155,7 @@ public final class GoatCastReceiverDemo {
         frame = new JFrame("GOAT-Cast 3-Panel Receiver Demo (Video + Tactical Map + MISB Telemetry)");
         DemoIcons.applySubscriberIcons(frame, standaloneProcess);
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setSize(1360, 820);
+        frame.setSize(1480, 840);
         frame.setLocationByPlatform(true);
 
         JPanel root = new JPanel(new BorderLayout(8, 8));
@@ -174,12 +174,14 @@ public final class GoatCastReceiverDemo {
         telemetryPanel = new TelemetryInspectorPanel();
 
         JSplitPane leftCenterSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, videoPanel, mapPanel);
-        leftCenterSplit.setResizeWeight(0.46);
+        leftCenterSplit.setResizeWeight(0.47);
+        leftCenterSplit.setDividerLocation(460);
         leftCenterSplit.setDividerSize(6);
         leftCenterSplit.setBorder(null);
 
         JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftCenterSplit, telemetryPanel);
-        mainSplit.setResizeWeight(0.68);
+        mainSplit.setResizeWeight(0.67);
+        mainSplit.setDividerLocation(990);
         mainSplit.setDividerSize(6);
         mainSplit.setBorder(null);
 
@@ -212,10 +214,10 @@ public final class GoatCastReceiverDemo {
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.anchor = GridBagConstraints.WEST;
 
-        endpointField = darkField(initialEndpoint != null ? initialEndpoint : "tls/127.0.0.1:7447", 17);
-        videoKeyField = darkField(GoatReceiverConfig.DEFAULT_VIDEO_KEY_EXPR, 28);
+        endpointField = darkField(initialEndpoint != null ? initialEndpoint : "tls/127.0.0.1:7447", 20);
+        videoKeyField = darkField(GoatReceiverConfig.DEFAULT_VIDEO_KEY_EXPR, 34);
         subKlvBox = darkCheck("Companion KLV:", true);
-        klvKeyField = darkField(GoatReceiverConfig.DEFAULT_KLV_KEY_EXPR, 26);
+        klvKeyField = darkField(GoatReceiverConfig.DEFAULT_KLV_KEY_EXPR, 32);
 
         connBadge = new JLabel("DISCONNECTED");
         connBadge.setForeground(FG_MUTED);
@@ -254,9 +256,9 @@ public final class GoatCastReceiverDemo {
         p.add(row0, gc);
 
         // Row 1: mTLS Certificates + Stream Selector
-        rootCaField = darkField(defaultIfExists("certs/ca.pem"), 15);
-        clientCertField = darkField(defaultIfExists("certs/receiver.pem"), 15);
-        clientKeyField = darkField(defaultIfExists("certs/receiver.key"), 15);
+        rootCaField = darkField(defaultIfExists("certs/ca.pem"), 16);
+        clientCertField = darkField(defaultIfExists("certs/receiver.pem"), 20);
+        clientKeyField = darkField(defaultIfExists("certs/receiver.key"), 20);
         verifyHostBox = darkCheck("Verify Host", false);
         trustCertBox = darkCheck("Trust Server Cert", false);
 
@@ -501,7 +503,7 @@ public final class GoatCastReceiverDemo {
             String res = img != null ? (img.getWidth() + "x" + img.getHeight()) : "--";
             double fps = st != null ? st.measuredFps : 0.0;
             long fCnt = st != null ? st.frameCount : 0L;
-            g2.drawString(String.format(Locale.US, "RES %s   |   FPS %.1f   |   DECODED FRAMES %d", res, fps, fCnt),
+            g2.drawString(String.format(Locale.US, "RES %s  |  FPS %.1f  |  FRAMES %d", res, fps, fCnt),
                     x0 + 10, botY + 16);
 
             g2.dispose();
@@ -879,6 +881,8 @@ public final class GoatCastReceiverDemo {
             table.getTableHeader().setBackground(new Color(24, 34, 48));
             table.getTableHeader().setForeground(ACCENT_CYAN);
             table.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 11));
+            table.getColumnModel().getColumn(0).setPreferredWidth(235);
+            table.getColumnModel().getColumn(1).setPreferredWidth(185);
 
             JScrollPane scroll = new JScrollPane(table);
             scroll.getViewport().setBackground(new Color(11, 16, 23));
@@ -992,11 +996,13 @@ public final class GoatCastReceiverDemo {
         JLabel l = new JLabel(text);
         l.setForeground(FG_TEXT);
         l.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        l.setBorder(new EmptyBorder(0, 0, 0, 3));
         return l;
     }
 
     private static JTextField darkField(String text, int cols) {
         JTextField f = new JTextField(text, cols);
+        f.setCaretPosition(0);
         f.setBackground(new Color(11, 16, 23));
         f.setForeground(FG_TEXT);
         f.setCaretColor(ACCENT_CYAN);
