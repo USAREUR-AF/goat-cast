@@ -196,7 +196,7 @@ public final class GoatCastTransmitterDemo {
         frame = new JFrame("GOAT-Cast Transmitter Demo (STANAG 4609 -> GOAT Zenoh mTLS)");
         DemoIcons.applyPublisherIcons(frame, standaloneProcess);
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setSize(860, 750);
+        frame.setSize(880, 830);
         frame.setLocationByPlatform(true);
 
         JPanel root = new JPanel(new BorderLayout(10, 10));
@@ -649,11 +649,13 @@ public final class GoatCastTransmitterDemo {
         JLabel l = new JLabel(text);
         l.setForeground(FG_TEXT);
         l.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        l.setBorder(new EmptyBorder(0, 0, 0, 4));
         return l;
     }
 
     private static JTextField darkField(String text, int cols) {
         JTextField f = new JTextField(text, cols);
+        f.setCaretPosition(0);
         f.setBackground(new Color(12, 18, 28));
         f.setForeground(FG_TEXT);
         f.setCaretColor(ACCENT_CYAN);

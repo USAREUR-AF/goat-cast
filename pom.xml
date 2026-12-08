@@ -99,7 +99,7 @@
         <directory>img</directory>
         <targetPath>img</targetPath>
         <includes>
-          <include>*.png</include>
+          <include>icon*.png</include>
         </includes>
       </resource>
     </resources>
