@@ -1,14 +1,10 @@
 # GOAT-Cast: Pure-Java STANAG 4609 Video & KLV SDK for GOAT Zenoh (mTLS)
 
-<p align="center">
-  <img src="img/fmv-sim-logo-v4.png" alt="GOAT-Cast (Java) Logo" width="320" />
-</p>
+![GOAT-Cast Demo Suite Launcher](img/fmv-sim-logo-v4.png)
 
 `goat-cast` is a standalone Java 17+ client library and developer reference suite for publishing and subscribing to **NATO STANAG 4609** Full Motion Video (ISO/IEC 13818-1 MPEG-2 Transport Stream + H.264/H.265 video + MISB ST 0601, ST 0102, and ST 0903 KLV metadata) over **Eclipse Zenoh 1.x** using **mutual TLS (mTLS)**.
 
 Extracted from SkyLord's `FMV - GOAT` transmitter and receiver pipeline, `goat-cast` uses a **100% pure-Java Zenoh 1.x wire-protocol transport** (`io.mdudel.zenoh.purejava`) with **zero Rust/C JNI (`zenoh-java`) dependencies**, making it trivial for third-party Java developers to embed into services, tactical gateways, refrigerators and desktop applications.
-
-[Build the project](#building-the-project) to run the Maven tests and produce the two JARs.
 
 ---
 
@@ -37,10 +33,10 @@ goat-cast/
 ├── pom.xml                                      # Java 17 Maven build + shaded uber-jar
 ├── certs/                                       # Pre-generated local test mTLS certs (CA, router, sender, receiver)
 ├── data/
-│   ├── baltic_recon_demo_short.ts               # Bundled 1280x720 HD STANAG 4609 test stream (SKYDIO-01, 47 KLV tags)
-│   └── maps/                                    # Offline GeoJSON base maps (world.geo.json, europe.geo.json, countries.geojson)
+│   └── baltic_recon_demo_short.ts               # Bundled 1280x720 HD STANAG 4609 test stream (SKYDIO-01, 47 KLV tags)
 ├── img/
 │   ├── fmv-sim-logo-v4.png                      # Project README logo
+│   ├── goat-cast-dataflow-v2.png                # Architecture & Zenoh mTLS topic data-flow diagram
 │   ├── icon.png                                 # Suite launcher icon (200x200)
 │   ├── icon_pub_32px.png / 96px / 200px.png     # Transmitter / Publisher multi-DPI window & taskbar icons
 │   ├── icon_sub_32px.png / 96px / 200px.png     # Receiver / Subscriber multi-DPI window & taskbar icons
@@ -72,7 +68,6 @@ goat-cast/
     │   │   ├── GoatCastLauncher.java            # Uber-jar entry point (tx, rx, loopback, generate-sample)
     │   │   ├── GoatCastTransmitterDemo.java     # Demo 1: .ts -> GOAT Zenoh mTLS publisher (GUI + CLI)
     │   │   ├── GoatCastReceiverDemo.java        # Demo 2: 3-panel video + map + telemetry subscriber
-    │   │   ├── TacticalMapLayerEngine.java      # Async OGC WMS 1.1.1 tile cache & offline GeoJSON loader
     │   │   ├── DemoIcons.java                   # Multi-DPI pub/sub icon loader for titlebar, Alt+Tab & taskbar
     │   │   └── EmbeddedZenohRouter.java         # Lightweight pure-Java mTLS/TCP Zenoh 1.x test router
     │   └── io/mdudel/zenoh/purejava/            # Zero-dependency pure-Java Zenoh 1.x wire protocol
@@ -83,6 +78,8 @@ goat-cast/
 ---
 
 ## GOAT Zenoh Topic Hierarchy & Wire Schemas
+
+![GOAT-Cast Zenoh Data Flow](img/goat-cast-dataflow-v2.png)
 
 `GoatCastTransmitter` and `GoatCastReceiver` implement the GOAT Split Hierarchical Key convention (Pattern 3):
 
@@ -101,7 +98,7 @@ Default `<anchor>` is `usareur-af/g6`. Unless overridden via `GoatTransmitterCon
 
 ## Building the Project
 
-Use Git, **JDK 17 or 21** and **Apache Maven 3.8+**. If you already have a checkout, run the last command from its root.
+Prerequisites: **JDK 17+** (JDK 17 or JDK 21) and **Apache Maven 3.8+**.
 
 ```bash
 git clone https://github.com/USAREUR-AF/goat-cast.git
