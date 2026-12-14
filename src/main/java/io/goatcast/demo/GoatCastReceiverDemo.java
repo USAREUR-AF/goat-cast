@@ -87,6 +87,7 @@ public final class GoatCastReceiverDemo {
         volatile FmvTelemetry latestTelemetry;
         volatile long frameCount = 0L;
         volatile double measuredFps = 0.0;
+        volatile long lastActivityMs = System.currentTimeMillis();
         long fpsWindowStartMs = System.currentTimeMillis();
         long fpsWindowFrames = 0L;
         final Deque<double[]> trailLatLon = new ArrayDeque<>(400);
@@ -196,6 +197,9 @@ public final class GoatCastReceiverDemo {
             public void windowClosing(java.awt.event.WindowEvent e) {
                 repaintTimer.stop();
                 disconnectReceiver();
+                if (mapPanel != null) {
+                    mapPanel.shutdown();
+                }
             }
         });
 
@@ -393,7 +397,8 @@ public final class GoatCastReceiverDemo {
     }
 
     private PerUasViewState ensureUasRegistered(String uasId) {
-        return uasStates.computeIfAbsent(uasId, id -> {
+        long now = System.currentTimeMillis();
+        PerUasViewState state = uasStates.computeIfAbsent(uasId, id -> {
             PerUasViewState created = new PerUasViewState();
             SwingUtilities.invokeLater(() -> {
                 boolean exists = false;
@@ -414,6 +419,20 @@ public final class GoatCastReceiverDemo {
             });
             return created;
         });
+
+        String curSel = selectedUasId;
+        if (curSel != null && !curSel.equals(uasId)) {
+            PerUasViewState prev = uasStates.get(curSel);
+            if (prev == null || (now - prev.lastActivityMs) > 2_000L) {
+                selectedUasId = uasId;
+                SwingUtilities.invokeLater(() -> {
+                    uasSelector.setSelectedItem(uasId);
+                    mapPanel.requestAutoFitOnce();
+                });
+            }
+        }
+        state.lastActivityMs = now;
+        return state;
     }
 
     private PerUasViewState currentUasState() {
@@ -511,38 +530,118 @@ public final class GoatCastReceiverDemo {
     }
 
     // =========================================================================
-    // PANEL 2: Simple Interactive 2D UAS Tactical Map Panel
+    // PANEL 2: Interactive 2D UAS Tactical Map Panel (WMS 1.1.1 + Offline GeoJSON)
     // =========================================================================
     private final class SimpleUasMapPanel extends JPanel {
-        private double mapCenterLat = 49.6980;
-        private double mapCenterLon = 11.9390;
-        private double metersPerPixel = 12.0; // zoom scale
+        private static final double METERS_PER_DEG_LAT = 111_132.92;
+        private static final Color OCEAN_BG = new Color(10, 19, 30);
+        private static final Color LAND_BG = new Color(24, 37, 54);
+        private static final Color DARK_HALO = new Color(8, 12, 18, 210);
+
+        private double mapCenterLat = 54.2500;
+        private double mapCenterLon = 22.8500;
+        private double metersPerPixel = 1_800.0;
         private boolean autoFollow = true;
+        private boolean showBorders = true;
         private boolean pendingAutoFit = true;
         private Point lastDragPt;
 
+        private final TacticalMapLayerEngine layerEngine;
+        private final JComboBox<TacticalMapLayerEngine.MapBaseSource> baseCombo;
+        private final JCheckBox bordersCb;
+        private final JCheckBox followCb;
+        private final JTextField customWmsUrlField;
+        private final JTextField customWmsLayersField;
+        private final JPanel topControlsWrap;
+        private final JPanel customWmsRow;
+
         SimpleUasMapPanel() {
             setLayout(new BorderLayout());
-            setBackground(new Color(12, 20, 28));
+            setBackground(OCEAN_BG);
             setBorder(titledBorder("Panel 2: UAS Presentation & Sensor Footprint Map"));
             setPreferredSize(new Dimension(440, 480));
 
-            JPanel overlayBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 2));
+            layerEngine = new TacticalMapLayerEngine(() -> SwingUtilities.invokeLater(this::repaint));
+
+            topControlsWrap = new JPanel();
+            topControlsWrap.setLayout(new javax.swing.BoxLayout(topControlsWrap, javax.swing.BoxLayout.Y_AXIS));
+            topControlsWrap.setBackground(new Color(14, 21, 31));
+
+            JPanel overlayBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
             overlayBar.setOpaque(false);
-            JCheckBox followCb = darkCheck("Auto-Follow UAS", true);
-            followCb.addActionListener(e -> autoFollow = followCb.isSelected());
-            JButton fitBtn = new JButton("Fit View");
-            fitBtn.setBackground(new Color(30, 41, 59));
-            fitBtn.setForeground(FG_TEXT);
-            fitBtn.setFocusPainted(false);
-            fitBtn.setFont(new Font("SansSerif", Font.PLAIN, 11));
-            fitBtn.addActionListener(e -> {
-                pendingAutoFit = true;
+            overlayBar.add(darkLabel("Base:"));
+
+            baseCombo = new JComboBox<>(TacticalMapLayerEngine.MapBaseSource.values());
+            baseCombo.setSelectedItem(TacticalMapLayerEngine.MapBaseSource.WMS_OSM);
+            baseCombo.setBackground(new Color(24, 34, 48));
+            baseCombo.setForeground(FG_TEXT);
+            baseCombo.setFont(new Font("SansSerif", Font.PLAIN, 11));
+
+            bordersCb = darkCheck("Borders", true);
+            bordersCb.addActionListener(e -> {
+                showBorders = bordersCb.isSelected();
                 repaint();
             });
+
+            followCb = darkCheck("Auto-Follow", true);
+            followCb.addActionListener(e -> {
+                autoFollow = followCb.isSelected();
+                repaint();
+            });
+
+            JButton centerBtn = new JButton("Center on Source");
+            centerBtn.setBackground(new Color(30, 58, 138));
+            centerBtn.setForeground(Color.WHITE);
+            centerBtn.setFocusPainted(false);
+            centerBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
+            centerBtn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(ACCENT_CYAN),
+                    new EmptyBorder(2, 8, 2, 8)));
+            centerBtn.setToolTipText("Center and zoom the map to fit the UAS and its ground sensor footprint");
+            centerBtn.addActionListener(e -> {
+                PerUasViewState st = currentUasState();
+                FmvTelemetry tel = st != null ? st.latestTelemetry : null;
+                Insets ins = getInsets();
+                int cw = getWidth() - ins.left - ins.right;
+                int ch = getHeight() - ins.top - ins.bottom - topControlsWrap.getHeight();
+                if (tel == null || !centerOnSource(tel, cw, ch)) {
+                    pendingAutoFit = true;
+                }
+                repaint();
+            });
+
+            overlayBar.add(baseCombo);
+            overlayBar.add(bordersCb);
             overlayBar.add(followCb);
-            overlayBar.add(fitBtn);
-            add(overlayBar, BorderLayout.NORTH);
+            overlayBar.add(centerBtn);
+
+            customWmsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 2));
+            customWmsRow.setOpaque(false);
+            customWmsUrlField = darkField("https://ows.terrestris.de/osm/service", 22);
+            customWmsLayersField = darkField("OSM-WMS", 10);
+            JButton applyWmsBtn = new JButton("Apply");
+            applyWmsBtn.setBackground(new Color(30, 41, 59));
+            applyWmsBtn.setForeground(FG_TEXT);
+            applyWmsBtn.setFocusPainted(false);
+            applyWmsBtn.setFont(new Font("SansSerif", Font.PLAIN, 11));
+            applyWmsBtn.addActionListener(e -> repaint());
+            customWmsRow.add(darkLabel("WMS URL:"));
+            customWmsRow.add(customWmsUrlField);
+            customWmsRow.add(darkLabel("Layers:"));
+            customWmsRow.add(customWmsLayersField);
+            customWmsRow.add(applyWmsBtn);
+            customWmsRow.setVisible(false);
+
+            baseCombo.addActionListener(e -> {
+                boolean isCustom = baseCombo.getSelectedItem() == TacticalMapLayerEngine.MapBaseSource.WMS_CUSTOM;
+                customWmsRow.setVisible(isCustom);
+                revalidate();
+                repaint();
+            });
+
+            topControlsWrap.add(overlayBar);
+            topControlsWrap.add(customWmsRow);
+            add(topControlsWrap, BorderLayout.NORTH);
 
             MouseAdapter ma = new MouseAdapter() {
                 @Override
@@ -556,20 +655,35 @@ public final class GoatCastReceiverDemo {
                         int dx = e.getX() - lastDragPt.x;
                         int dy = e.getY() - lastDragPt.y;
                         lastDragPt = e.getPoint();
-                        double mPerDegLat = 111_132.92;
-                        double mPerDegLon = Math.max(1000.0, mPerDegLat * Math.cos(Math.toRadians(mapCenterLat)));
-                        mapCenterLon -= (dx * metersPerPixel) / mPerDegLon;
-                        mapCenterLat += (dy * metersPerPixel) / mPerDegLat;
-                        autoFollow = false;
-                        followCb.setSelected(false);
-                        repaint();
+                        if (dx != 0 || dy != 0) {
+                            double mPerDegLon = Math.max(1000.0, METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
+                            mapCenterLon = wrapLon(mapCenterLon - (dx * metersPerPixel) / mPerDegLon);
+                            mapCenterLat = clampLat(mapCenterLat + (dy * metersPerPixel) / METERS_PER_DEG_LAT);
+                            autoFollow = false;
+                            followCb.setSelected(false);
+                            repaint();
+                        }
                     }
                 }
 
                 @Override
-                public void mouseWheelMoved( java.awt.event.MouseWheelEvent e) {
-                    double factor = e.getPreciseWheelRotation() > 0 ? 1.20 : (1.0 / 1.20);
-                    metersPerPixel = Math.max(0.5, Math.min(2_500.0, metersPerPixel * factor));
+                public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
+                    Insets ins = getInsets();
+                    int topH = topControlsWrap.getHeight();
+                    int x0 = ins.left;
+                    int y0 = ins.top + topH;
+                    int w = Math.max(1, getWidth() - ins.left - ins.right);
+                    int h = Math.max(1, getHeight() - y0 - ins.bottom);
+                    int cx = x0 + w / 2;
+                    int cy = y0 + h / 2;
+
+                    double[] anchor = screenToLatLon(e.getX(), e.getY(), cx, cy);
+                    double factor = e.getPreciseWheelRotation() > 0 ? 1.18 : (1.0 / 1.18);
+                    metersPerPixel = Math.max(0.25, Math.min(25_000.0, metersPerPixel * factor));
+
+                    double mPerDegLon = Math.max(1000.0, METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
+                    mapCenterLon = wrapLon(anchor[1] - ((e.getX() - cx) * metersPerPixel) / mPerDegLon);
+                    mapCenterLat = clampLat(anchor[0] + ((e.getY() - cy) * metersPerPixel) / METERS_PER_DEG_LAT);
                     repaint();
                 }
             };
@@ -578,30 +692,59 @@ public final class GoatCastReceiverDemo {
             addMouseWheelListener(ma);
         }
 
+        void shutdown() {
+            layerEngine.close();
+        }
+
         void requestAutoFitOnce() {
             pendingAutoFit = true;
         }
 
+        private static double clampLat(double lat) {
+            return Math.max(-85.0, Math.min(85.0, lat));
+        }
+
+        private static double wrapLon(double lon) {
+            while (lon > 180.0) lon -= 360.0;
+            while (lon < -180.0) lon += 360.0;
+            return lon;
+        }
+
         private Point latLonToScreen(double lat, double lon, int cx, int cy) {
-            double mPerDegLat = 111_132.92;
-            double mPerDegLon = Math.max(1000.0, mPerDegLat * Math.cos(Math.toRadians(mapCenterLat)));
+            double mPerDegLon = Math.max(1000.0, METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
             double eastM = (lon - mapCenterLon) * mPerDegLon;
-            double northM = (lat - mapCenterLat) * mPerDegLat;
+            double northM = (lat - mapCenterLat) * METERS_PER_DEG_LAT;
             int sx = (int) Math.round(cx + eastM / metersPerPixel);
             int sy = (int) Math.round(cy - northM / metersPerPixel);
             return new Point(sx, sy);
         }
 
-        private void autoFitTelemetry(FmvTelemetry tel, int w, int h) {
-            List<double[]> pts = new ArrayList<>();
+        private double[] screenToLatLon(int sx, int sy, int cx, int cy) {
+            double mPerDegLon = Math.max(1000.0, METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
+            double lon = wrapLon(mapCenterLon + ((sx - cx) * metersPerPixel) / mPerDegLon);
+            double lat = clampLat(mapCenterLat - ((sy - cy) * metersPerPixel) / METERS_PER_DEG_LAT);
+            return new double[]{lat, lon};
+        }
+
+        boolean centerOnSource(FmvTelemetry tel, int w, int h) {
+            if (tel == null || w < 64 || h < 64) return false;
+            List<double[]> pts = new ArrayList<>(8);
             if (tel.hasValidOwnshipPosition()) pts.add(new double[]{tel.sensorLat, tel.sensorLon});
             if (tel.hasValidFrameCenter()) pts.add(new double[]{tel.centerLat, tel.centerLon});
             if (tel.hasValidFootprintCorners()) {
                 for (int i = 0; i < 4; i++) {
-                    pts.add(new double[]{tel.cornerLats[i], tel.cornerLons[i]});
+                    if (Double.isFinite(tel.cornerLats[i]) && Double.isFinite(tel.cornerLons[i])) {
+                        pts.add(new double[]{tel.cornerLats[i], tel.cornerLons[i]});
+                    }
                 }
             }
-            if (pts.isEmpty()) return;
+            for (FmvTelemetry.VmtiTarget vt : tel.vmtiTargets) {
+                if (Double.isFinite(vt.lat) && Double.isFinite(vt.lon)) {
+                    pts.add(new double[]{vt.lat, vt.lon});
+                }
+            }
+            if (pts.isEmpty()) return false;
+
             double minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
             for (double[] p : pts) {
                 minLat = Math.min(minLat, p[0]);
@@ -609,11 +752,13 @@ public final class GoatCastReceiverDemo {
                 minLon = Math.min(minLon, p[1]);
                 maxLon = Math.max(maxLon, p[1]);
             }
-            mapCenterLat = 0.5 * (minLat + maxLat);
-            mapCenterLon = 0.5 * (minLon + maxLon);
-            double spanNorthM = Math.max(300.0, (maxLat - minLat) * 111_132.92);
-            double spanEastM = Math.max(300.0, (maxLon - minLon) * 111_132.92 * Math.cos(Math.toRadians(mapCenterLat)));
-            metersPerPixel = Math.max(1.5, Math.max(spanNorthM / Math.max(120, h * 0.62), spanEastM / Math.max(120, w * 0.62)));
+            mapCenterLat = clampLat(0.5 * (minLat + maxLat));
+            mapCenterLon = wrapLon(0.5 * (minLon + maxLon));
+            double spanNorthM = Math.max(350.0, (maxLat - minLat) * METERS_PER_DEG_LAT);
+            double spanEastM = Math.max(350.0, (maxLon - minLon) * METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
+            metersPerPixel = Math.max(0.5, Math.min(25_000.0,
+                    Math.max(spanNorthM / Math.max(100, h * 0.58), spanEastM / Math.max(100, w * 0.58))));
+            return true;
         }
 
         @Override
@@ -621,12 +766,22 @@ public final class GoatCastReceiverDemo {
             super.paintComponent(g);
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 
             Insets ins = getInsets();
+            int topH = topControlsWrap.getHeight();
             int x0 = ins.left;
-            int y0 = ins.top;
+            int y0 = ins.top + topH;
             int w = getWidth() - ins.left - ins.right;
-            int h = getHeight() - ins.top - ins.bottom;
+            int h = getHeight() - y0 - ins.bottom;
+            if (w <= 8 || h <= 8) {
+                g2.dispose();
+                return;
+            }
+            g2.clipRect(x0, y0, w, h);
+            g2.setColor(OCEAN_BG);
+            g2.fillRect(x0, y0, w, h);
+
             int cx = x0 + w / 2;
             int cy = y0 + h / 2;
 
@@ -635,8 +790,9 @@ public final class GoatCastReceiverDemo {
 
             if (tel != null) {
                 if (pendingAutoFit) {
-                    autoFitTelemetry(tel, w, h);
-                    pendingAutoFit = false;
+                    if (centerOnSource(tel, w, h)) {
+                        pendingAutoFit = false;
+                    }
                 } else if (autoFollow && tel.hasValidOwnshipPosition() && tel.hasValidFrameCenter()) {
                     mapCenterLat = 0.5 * (tel.sensorLat + tel.centerLat);
                     mapCenterLon = 0.5 * (tel.sensorLon + tel.centerLon);
@@ -646,72 +802,105 @@ public final class GoatCastReceiverDemo {
                 }
             }
 
-            // 1. Tactical Lat/Lon Graticule Grid
-            drawGraticule(g2, x0, y0, w, h, cx, cy);
+            TacticalMapLayerEngine.MapBaseSource baseSrc =
+                    (TacticalMapLayerEngine.MapBaseSource) baseCombo.getSelectedItem();
+            if (baseSrc == null) baseSrc = TacticalMapLayerEngine.MapBaseSource.WMS_OSM;
+
+            // 1. Base Map Layer (Online WMS 1.1.1 Tiles or Offline GeoJSON Land Fill)
+            boolean anyWmsDrawn = false;
+            if (baseSrc.isWms()) {
+                anyWmsDrawn = drawWmsTiles(g2, baseSrc, x0, y0, w, h, cx, cy);
+            }
+            if (!baseSrc.isWms() || !anyWmsDrawn) {
+                drawOfflineGeoJsonLandAndBorders(g2, x0, y0, w, h, cx, cy, true);
+            } else if (showBorders) {
+                drawOfflineGeoJsonLandAndBorders(g2, x0, y0, w, h, cx, cy, false);
+            }
+
+            // 2. Tactical Lat/Lon Graticule Grid
+            drawGraticule(g2, x0, y0, w, h, cx, cy, anyWmsDrawn);
 
             if (tel != null) {
-                // 2. 4-Corner Ground Sensor Footprint Polygon
+                // 3. 4-Corner Ground Sensor Footprint Polygon
                 if (tel.hasValidFootprintCorners()) {
                     Polygon poly = new Polygon();
                     for (int i = 0; i < 4; i++) {
                         Point p = latLonToScreen(tel.cornerLats[i], tel.cornerLons[i], cx, cy);
                         poly.addPoint(p.x, p.y);
                     }
-                    g2.setColor(new Color(56, 189, 248, 42));
+                    g2.setColor(new Color(56, 189, 248, 55));
                     g2.fillPolygon(poly);
-                    g2.setColor(new Color(56, 189, 248, 220));
-                    g2.setStroke(new BasicStroke(2.0f));
+                    g2.setColor(DARK_HALO);
+                    g2.setStroke(new BasicStroke(3.8f));
+                    g2.drawPolygon(poly);
+                    g2.setColor(new Color(56, 189, 248, 240));
+                    g2.setStroke(new BasicStroke(2.2f));
                     g2.drawPolygon(poly);
                 }
 
-                // 3. Dashed Boresight Line & Stare Point
+                // 4. Dashed Boresight Line & Stare Point
                 if (tel.hasValidOwnshipPosition() && tel.hasValidFrameCenter()) {
                     Point pUas = latLonToScreen(tel.sensorLat, tel.sensorLon, cx, cy);
                     Point pCtr = latLonToScreen(tel.centerLat, tel.centerLon, cx, cy);
                     Stroke prev = g2.getStroke();
+                    g2.setColor(DARK_HALO);
+                    g2.setStroke(new BasicStroke(3.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                            10f, new float[]{6f, 5f}, 0f));
+                    g2.drawLine(pUas.x, pUas.y, pCtr.x, pCtr.y);
                     g2.setColor(ACCENT_AMBER);
-                    g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                    g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
                             10f, new float[]{6f, 5f}, 0f));
                     g2.drawLine(pUas.x, pUas.y, pCtr.x, pCtr.y);
                     g2.setStroke(prev);
 
-                    g2.drawLine(pCtr.x - 6, pCtr.y, pCtr.x + 6, pCtr.y);
-                    g2.drawLine(pCtr.x, pCtr.y - 6, pCtr.x, pCtr.y + 6);
+                    g2.setColor(DARK_HALO);
+                    g2.setStroke(new BasicStroke(3.0f));
+                    g2.drawOval(pCtr.x - 5, pCtr.y - 5, 10, 10);
+                    g2.setColor(ACCENT_AMBER);
+                    g2.setStroke(new BasicStroke(1.8f));
+                    g2.drawLine(pCtr.x - 7, pCtr.y, pCtr.x + 7, pCtr.y);
+                    g2.drawLine(pCtr.x, pCtr.y - 7, pCtr.x, pCtr.y + 7);
                     g2.drawOval(pCtr.x - 4, pCtr.y - 4, 8, 8);
                 }
 
-                // 4. MISB ST 0903 VMTI Ground Targets
+                // 5. MISB ST 0903 VMTI Ground Targets
                 for (FmvTelemetry.VmtiTarget vt : tel.vmtiTargets) {
                     Point pt = latLonToScreen(vt.lat, vt.lon, cx, cy);
                     Polygon dia = new Polygon(
                             new int[]{pt.x, pt.x + 7, pt.x, pt.x - 7},
                             new int[]{pt.y - 7, pt.y, pt.y + 7, pt.y}, 4);
-                    g2.setColor(new Color(249, 115, 22, 210));
+                    g2.setColor(new Color(249, 115, 22, 225));
                     g2.fillPolygon(dia);
                     g2.setColor(Color.WHITE);
-                    g2.setStroke(new BasicStroke(1.2f));
+                    g2.setStroke(new BasicStroke(1.3f));
                     g2.drawPolygon(dia);
-                    g2.setFont(new Font("Monospaced", Font.BOLD, 10));
-                    g2.setColor(ACCENT_AMBER);
-                    g2.drawString("VMTI-" + vt.targetId, pt.x + 9, pt.y + 4);
+                    drawPillString(g2, "VMTI-" + vt.targetId, pt.x + 10, pt.y + 4,
+                            new Font("Monospaced", Font.BOLD, 10), ACCENT_AMBER, DARK_HALO);
                 }
 
-                // 5. UAS Flight Trail
+                // 6. UAS Flight Trail
                 List<double[]> trail = st.snapshotTrail();
                 if (trail.size() >= 2) {
-                    g2.setColor(new Color(61, 204, 145, 130));
-                    g2.setStroke(new BasicStroke(1.8f));
-                    Point prevPt = null;
+                    Path2D trailPath = new Path2D.Double();
+                    boolean first = true;
                     for (double[] ll : trail) {
                         Point curPt = latLonToScreen(ll[0], ll[1], cx, cy);
-                        if (prevPt != null) {
-                            g2.drawLine(prevPt.x, prevPt.y, curPt.x, curPt.y);
+                        if (first) {
+                            trailPath.moveTo(curPt.x, curPt.y);
+                            first = false;
+                        } else {
+                            trailPath.lineTo(curPt.x, curPt.y);
                         }
-                        prevPt = curPt;
                     }
+                    g2.setColor(new Color(8, 12, 18, 165));
+                    g2.setStroke(new BasicStroke(3.4f));
+                    g2.draw(trailPath);
+                    g2.setColor(new Color(61, 204, 145, 215));
+                    g2.setStroke(new BasicStroke(2.0f));
+                    g2.draw(trailPath);
                 }
 
-                // 6. Rotated UAS Aircraft Symbol + Datablock
+                // 7. Rotated UAS Aircraft Symbol + High-Contrast Datablock
                 if (tel.hasValidOwnshipPosition()) {
                     Point pUas = latLonToScreen(tel.sensorLat, tel.sensorLon, cx, cy);
                     double hdgRad = Math.toRadians(Double.isFinite(tel.headingDeg) ? tel.headingDeg : 0.0);
@@ -720,88 +909,232 @@ public final class GoatCastReceiverDemo {
                     g2.rotate(hdgRad);
 
                     Path2D uavShape = new Path2D.Double();
-                    uavShape.moveTo(0, -13);
+                    uavShape.moveTo(0, -14);
                     uavShape.lineTo(3, -3);
-                    uavShape.lineTo(13, 1);
-                    uavShape.lineTo(13, 4);
+                    uavShape.lineTo(14, 1);
+                    uavShape.lineTo(14, 4);
                     uavShape.lineTo(3, 2);
                     uavShape.lineTo(2, 10);
                     uavShape.lineTo(6, 12);
                     uavShape.lineTo(-6, 12);
                     uavShape.lineTo(-2, 10);
                     uavShape.lineTo(-3, 2);
-                    uavShape.lineTo(-13, 4);
-                    uavShape.lineTo(-13, 1);
+                    uavShape.lineTo(-14, 4);
+                    uavShape.lineTo(-14, 1);
                     uavShape.lineTo(-3, -3);
                     uavShape.closePath();
 
                     g2.setColor(ACCENT_GREEN);
                     g2.fill(uavShape);
-                    g2.setColor(new Color(10, 15, 22));
-                    g2.setStroke(new BasicStroke(1.3f));
+                    g2.setColor(new Color(8, 12, 18));
+                    g2.setStroke(new BasicStroke(1.5f));
                     g2.draw(uavShape);
                     g2.setTransform(oldTx);
 
-                    g2.setFont(new Font("Monospaced", Font.BOLD, 11));
-                    g2.setColor(ACCENT_GREEN);
-                    g2.drawString(tel.displayCallsign(), pUas.x + 15, pUas.y - 4);
-                    g2.setColor(FG_TEXT);
-                    g2.setFont(new Font("Monospaced", Font.PLAIN, 10));
-                    g2.drawString(String.format(Locale.US, "%.0fm MSL  %.0f deg",
-                            tel.effectiveAltM(), Double.isFinite(tel.headingDeg) ? tel.headingDeg : 0.0),
-                            pUas.x + 15, pUas.y + 9);
+                    drawPillString(g2, tel.displayCallsign(), pUas.x + 16, pUas.y - 3,
+                            new Font("Monospaced", Font.BOLD, 11), ACCENT_GREEN, DARK_HALO);
+                    drawPillString(g2, String.format(Locale.US, "%.0fm MSL  %.0f deg",
+                                    tel.effectiveAltM(), Double.isFinite(tel.headingDeg) ? tel.headingDeg : 0.0),
+                            pUas.x + 16, pUas.y + 12,
+                            new Font("Monospaced", Font.PLAIN, 10), FG_TEXT, DARK_HALO);
                 }
             }
 
             // Scale bar & center coordinate footer
-            drawScaleBarAndFooter(g2, x0, y0, w, h);
+            drawScaleBarAndFooter(g2, x0, y0, w, h, baseSrc, anyWmsDrawn);
             g2.dispose();
         }
 
-        private void drawGraticule(Graphics2D g2, int x0, int y0, int w, int h, int cx, int cy) {
-            double spanM = w * metersPerPixel;
-            double stepDeg = spanM > 40_000 ? 0.1 : (spanM > 10_000 ? 0.02 : (spanM > 3_000 ? 0.01 : 0.005));
+        private boolean drawWmsTiles(Graphics2D g2, TacticalMapLayerEngine.MapBaseSource src,
+                                     int x0, int y0, int w, int h, int cx, int cy) {
+            String url = src == TacticalMapLayerEngine.MapBaseSource.WMS_CUSTOM
+                    ? customWmsUrlField.getText().trim() : src.presetUrl;
+            String layers = src == TacticalMapLayerEngine.MapBaseSource.WMS_CUSTOM
+                    ? customWmsLayersField.getText().trim() : src.presetLayers;
+            String fmt = src.format != null ? src.format : "image/png";
+            if (url == null || url.isEmpty() || layers == null || layers.isEmpty()) {
+                return false;
+            }
+            String layerId = "wms:" + layers + "@" + url;
 
-            double minLat = mapCenterLat - (h * metersPerPixel) / 111_132.92;
-            double maxLat = mapCenterLat + (h * metersPerPixel) / 111_132.92;
-            double mPerLon = Math.max(1000.0, 111_132.92 * Math.cos(Math.toRadians(mapCenterLat)));
-            double minLon = mapCenterLon - (w * metersPerPixel) / mPerLon;
-            double maxLon = mapCenterLon + (w * metersPerPixel) / mPerLon;
+            double desiredDeg = (256.0 * metersPerPixel) / METERS_PER_DEG_LAT;
+            int z = Math.max(1, Math.min(17, (int) Math.round(Math.log(180.0 / Math.max(1e-6, desiredDeg)) / Math.log(2.0))));
+            int numX = TacticalMapLayerEngine.numTilesX(z);
+            int numY = TacticalMapLayerEngine.numTilesY(z);
+            double degStep = TacticalMapLayerEngine.tileDegSpan(z);
+
+            double[] tl = screenToLatLon(x0, y0, cx, cy);
+            double[] br = screenToLatLon(x0 + w, y0 + h, cx, cy);
+            double minLat = Math.max(-89.999, Math.min(tl[0], br[0]));
+            double maxLat = Math.min(89.999, Math.max(tl[0], br[0]));
+            double minLon = Math.max(-179.999, Math.min(tl[1], br[1]));
+            double maxLon = Math.min(179.999, Math.max(tl[1], br[1]));
+
+            int tx0 = Math.max(0, Math.min(numX - 1, (int) Math.floor((minLon + 180.0) / degStep)));
+            int tx1 = Math.max(0, Math.min(numX - 1, (int) Math.floor((maxLon + 180.0) / degStep)));
+            int ty0 = Math.max(0, Math.min(numY - 1, (int) Math.floor((minLat + 90.0) / degStep)));
+            int ty1 = Math.max(0, Math.min(numY - 1, (int) Math.floor((maxLat + 90.0) / degStep)));
+
+            boolean anyDrawn = false;
+            for (int ty = ty0; ty <= ty1; ty++) {
+                for (int tx = tx0; tx <= tx1; tx++) {
+                    double[] bbox = TacticalMapLayerEngine.tileBbox(z, tx, ty);
+                    Point pTl = latLonToScreen(bbox[3], bbox[0], cx, cy);
+                    Point pBr = latLonToScreen(bbox[1], bbox[2], cx, cy);
+                    if (pBr.x < x0 || pTl.x > x0 + w || pBr.y < y0 || pTl.y > y0 + h) {
+                        continue;
+                    }
+                    TacticalMapLayerEngine.TileKey key = new TacticalMapLayerEngine.TileKey(layerId, z, tx, ty);
+                    TacticalMapLayerEngine.TileSample sample = layerEngine.getOrRequestWmsTile(key, url, layers, fmt);
+                    if (sample != null && sample.image != null) {
+                        g2.drawImage(sample.image,
+                                pTl.x, pTl.y, pBr.x + 1, pBr.y + 1,
+                                sample.sx0, sample.sy0, sample.sx1, sample.sy1, null);
+                        anyDrawn = true;
+                    }
+                }
+            }
+
+            if (anyDrawn && (src == TacticalMapLayerEngine.MapBaseSource.WMS_OSM
+                    || src == TacticalMapLayerEngine.MapBaseSource.WMS_TOPO
+                    || src == TacticalMapLayerEngine.MapBaseSource.WMS_EOX_OSM)) {
+                // Slight tactical dim veil so green/cyan/amber overlays remain high-contrast
+                g2.setColor(new Color(8, 13, 22, 36));
+                g2.fillRect(x0, y0, w, h);
+            }
+            return anyDrawn;
+        }
+
+        private void drawOfflineGeoJsonLandAndBorders(Graphics2D g2, int x0, int y0, int w, int h,
+                                                      int cx, int cy, boolean fillLand) {
+            List<TacticalMapLayerEngine.GeoFeature> features = layerEngine.featuresForScale(metersPerPixel);
+            if (features.isEmpty()) return;
+
+            double[] tl = screenToLatLon(x0, y0, cx, cy);
+            double[] br = screenToLatLon(x0 + w, y0 + h, cx, cy);
+            float minLat = (float) Math.min(tl[0], br[0]);
+            float maxLat = (float) Math.max(tl[0], br[0]);
+            float minLon = (float) Math.min(tl[1], br[1]);
+            float maxLon = (float) Math.max(tl[1], br[1]);
+
+            Stroke borderStroke = new BasicStroke(fillLand ? 1.3f : 1.4f);
+            Color borderColor = fillLand ? new Color(86, 118, 152) : new Color(56, 189, 248, 165);
+            List<java.awt.Rectangle> labelRects = new ArrayList<>(32);
+            Font lblFont = new Font("SansSerif", Font.BOLD, 10);
+
+            for (TacticalMapLayerEngine.GeoFeature feat : features) {
+                if (feat.maxLat < minLat || feat.minLat > maxLat || feat.maxLon < minLon || feat.minLon > maxLon) {
+                    continue;
+                }
+                Path2D.Double path = new Path2D.Double(Path2D.WIND_EVEN_ODD);
+                for (float[] ring : feat.rings) {
+                    boolean started = false;
+                    int lastSx = Integer.MIN_VALUE, lastSy = Integer.MIN_VALUE;
+                    for (int k = 0; k + 1 < ring.length; k += 2) {
+                        Point p = latLonToScreen(ring[k + 1], ring[k], cx, cy);
+                        if (!started) {
+                            path.moveTo(p.x, p.y);
+                            started = true;
+                            lastSx = p.x;
+                            lastSy = p.y;
+                        } else if (Math.abs(p.x - lastSx) + Math.abs(p.y - lastSy) >= 2) {
+                            path.lineTo(p.x, p.y);
+                            lastSx = p.x;
+                            lastSy = p.y;
+                        }
+                    }
+                    if (started) {
+                        path.closePath();
+                    }
+                }
+                if (fillLand) {
+                    g2.setColor(LAND_BG);
+                    g2.fill(path);
+                }
+                g2.setColor(borderColor);
+                g2.setStroke(borderStroke);
+                g2.draw(path);
+
+                if (!feat.name.isEmpty()) {
+                    double pxSpan = (feat.approxSpanDeg * METERS_PER_DEG_LAT) / metersPerPixel;
+                    if (pxSpan >= 55.0) {
+                        Point lp = latLonToScreen(feat.labelLat, feat.labelLon, cx, cy);
+                        if (lp.x > x0 + 30 && lp.x < x0 + w - 30 && lp.y > y0 + 20 && lp.y < y0 + h - 30) {
+                            java.awt.Rectangle box = new java.awt.Rectangle(lp.x - 38, lp.y - 8, 76, 16);
+                            boolean overlaps = false;
+                            for (java.awt.Rectangle r : labelRects) {
+                                if (r.intersects(box)) {
+                                    overlaps = true;
+                                    break;
+                                }
+                            }
+                            if (!overlaps) {
+                                labelRects.add(box);
+                                String up = feat.name.toUpperCase(Locale.ROOT);
+                                g2.setFont(lblFont);
+                                int tw = g2.getFontMetrics().stringWidth(up);
+                                drawPillString(g2, up, lp.x - tw / 2, lp.y + 4, lblFont,
+                                        new Color(203, 213, 225), new Color(10, 15, 23, 155));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void drawGraticule(Graphics2D g2, int x0, int y0, int w, int h, int cx, int cy, boolean overWms) {
+            double spanM = w * metersPerPixel;
+            double stepDeg = spanM > 800_000 ? 5.0 : (spanM > 200_000 ? 1.0
+                    : (spanM > 40_000 ? 0.1 : (spanM > 10_000 ? 0.02 : (spanM > 3_000 ? 0.01 : 0.005))));
+
+            double minLat = Math.max(-85.0, mapCenterLat - (h * metersPerPixel) / METERS_PER_DEG_LAT);
+            double maxLat = Math.min(85.0, mapCenterLat + (h * metersPerPixel) / METERS_PER_DEG_LAT);
+            double mPerLon = Math.max(1000.0, METERS_PER_DEG_LAT * Math.cos(Math.toRadians(mapCenterLat)));
+            double minLon = Math.max(-180.0, mapCenterLon - (w * metersPerPixel) / mPerLon);
+            double maxLon = Math.min(180.0, mapCenterLon + (w * metersPerPixel) / mPerLon);
 
             g2.setStroke(new BasicStroke(1.0f));
-            g2.setFont(new Font("Monospaced", Font.PLAIN, 10));
+            Font gridFont = new Font("Monospaced", Font.PLAIN, 10);
+            Color lineCol = overWms ? new Color(15, 23, 42, 70) : new Color(28, 42, 58);
+            Color txtCol = new Color(186, 200, 218);
+            Color pillBg = new Color(10, 15, 22, 165);
 
             double firstLat = Math.floor(minLat / stepDeg) * stepDeg;
             for (double lat = firstLat; lat <= maxLat; lat += stepDeg) {
                 Point p = latLonToScreen(lat, mapCenterLon, cx, cy);
-                if (p.y >= y0 && p.y <= y0 + h) {
-                    g2.setColor(new Color(30, 45, 62));
+                if (p.y >= y0 + 14 && p.y <= y0 + h - 26) {
+                    g2.setColor(lineCol);
                     g2.drawLine(x0, p.y, x0 + w, p.y);
-                    g2.setColor(new Color(100, 116, 139));
-                    g2.drawString(String.format(Locale.US, "%.3fN", lat), x0 + 6, p.y - 3);
+                    char ns = lat >= 0 ? 'N' : 'S';
+                    drawPillString(g2, String.format(Locale.US, "%.3f%c", Math.abs(lat), ns),
+                            x0 + 6, p.y - 4, gridFont, txtCol, pillBg);
                 }
             }
 
             double firstLon = Math.floor(minLon / stepDeg) * stepDeg;
             for (double lon = firstLon; lon <= maxLon; lon += stepDeg) {
                 Point p = latLonToScreen(mapCenterLat, lon, cx, cy);
-                if (p.x >= x0 && p.x <= x0 + w) {
-                    g2.setColor(new Color(30, 45, 62));
-                    g2.drawLine(p.x, y0, p.x, y0 + h);
-                    g2.setColor(new Color(100, 116, 139));
-                    g2.drawString(String.format(Locale.US, "%.3fE", lon), p.x + 3, y0 + h - 28);
+                if (p.x >= x0 + 20 && p.x <= x0 + w - 48) {
+                    g2.setColor(lineCol);
+                    g2.drawLine(p.x, y0, p.x, y0 + h - 22);
+                    char ew = lon >= 0 ? 'E' : 'W';
+                    drawPillString(g2, String.format(Locale.US, "%.3f%c", Math.abs(lon), ew),
+                            p.x + 4, y0 + h - 28, gridFont, txtCol, pillBg);
                 }
             }
         }
 
-        private void drawScaleBarAndFooter(Graphics2D g2, int x0, int y0, int w, int h) {
+        private void drawScaleBarAndFooter(Graphics2D g2, int x0, int y0, int w, int h,
+                                           TacticalMapLayerEngine.MapBaseSource baseSrc, boolean anyWmsDrawn) {
             int botY = y0 + h - 22;
-            g2.setColor(new Color(15, 21, 29, 220));
+            g2.setColor(new Color(12, 18, 26, 232));
             g2.fillRect(x0, botY, w, 22);
 
             double rawBarM = 90.0 * metersPerPixel;
-            double niceM = rawBarM >= 5000 ? 5000 : (rawBarM >= 1000 ? 1000 : (rawBarM >= 500 ? 500 : 100));
-            int barPx = (int) Math.max(24, Math.min(160, Math.round(niceM / metersPerPixel)));
+            double niceM = rawBarM >= 500_000 ? 500_000 : (rawBarM >= 100_000 ? 100_000
+                    : (rawBarM >= 20_000 ? 20_000 : (rawBarM >= 5000 ? 5000
+                    : (rawBarM >= 1000 ? 1000 : (rawBarM >= 500 ? 500 : 100)))));
+            int barPx = (int) Math.max(24, Math.min(150, Math.round(niceM / metersPerPixel)));
 
             int bx = x0 + 10;
             int by = botY + 13;
@@ -816,11 +1149,34 @@ public final class GoatCastReceiverDemo {
                     : String.format(Locale.US, "%.0f m", niceM);
             g2.drawString(scaleLbl, bx + barPx + 6, by + 2);
 
+            String modeTag;
+            if (!baseSrc.isWms()) {
+                modeTag = layerEngine.getGeoSummary();
+            } else if (anyWmsDrawn) {
+                modeTag = baseSrc.label;
+            } else if (layerEngine.getLastWmsError() != null) {
+                modeTag = "WMS OFFLINE -> GEOJSON FALLBACK";
+            } else {
+                modeTag = "LOADING WMS...";
+            }
+
             g2.setColor(FG_MUTED);
-            String centerTxt = String.format(Locale.US, "MAP CTR %.5f, %.5f  (drag=pan, wheel=zoom)",
-                    mapCenterLat, mapCenterLon);
+            String centerTxt = String.format(Locale.US, "%s  |  CTR %.4f, %.4f (drag=pan, wheel=zoom)",
+                    modeTag, mapCenterLat, mapCenterLon);
             int tw = g2.getFontMetrics().stringWidth(centerTxt);
-            g2.drawString(centerTxt, x0 + Math.max(180, w - tw - 8), by + 2);
+            g2.drawString(centerTxt, x0 + Math.max(150, w - tw - 8), by + 2);
+        }
+
+        private void drawPillString(Graphics2D g2, String text, int x, int yBaseline,
+                                    Font font, Color fg, Color bg) {
+            g2.setFont(font);
+            java.awt.FontMetrics fm = g2.getFontMetrics();
+            int tw = fm.stringWidth(text);
+            int th = fm.getAscent();
+            g2.setColor(bg);
+            g2.fillRoundRect(x - 3, yBaseline - th - 1, tw + 6, th + fm.getDescent() + 2, 4, 4);
+            g2.setColor(fg);
+            g2.drawString(text, x, yBaseline);
         }
     }
 
@@ -1022,7 +1378,11 @@ public final class GoatCastReceiverDemo {
     }
 
     private static String defaultIfExists(String relPath) {
-        return Files.exists(Paths.get(relPath)) ? relPath : "";
+        if (Files.exists(Paths.get(relPath))) {
+            return relPath;
+        }
+        java.nio.file.Path found = TacticalMapLayerEngine.findExistingAssetPath(relPath);
+        return found != null ? found.toString() : "";
     }
 
     private static boolean hasFlag(String[] args, String flag) {

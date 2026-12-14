@@ -130,6 +130,10 @@ public final class GoatCastTransmitterDemo {
         if (Files.isRegularFile(Paths.get("data/baltic_recon_demo_short.ts"))) {
             return "data/baltic_recon_demo_short.ts";
         }
+        Path found = TacticalMapLayerEngine.findExistingAssetPath("data/baltic_recon_demo_short.ts");
+        if (found != null) {
+            return found.toString();
+        }
         return "samples/reaper11-demo.ts";
     }
 
@@ -701,7 +705,11 @@ public final class GoatCastTransmitterDemo {
     }
 
     private static String defaultIfExists(String relPath) {
-        return Files.exists(Paths.get(relPath)) ? relPath : "";
+        if (Files.exists(Paths.get(relPath))) {
+            return relPath;
+        }
+        Path found = TacticalMapLayerEngine.findExistingAssetPath(relPath);
+        return found != null ? found.toString() : "";
     }
 
     private static boolean hasFlag(String[] args, String flag) {
