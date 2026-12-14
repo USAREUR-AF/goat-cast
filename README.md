@@ -4,6 +4,8 @@
 
 Extracted from SkyLord's `FMV - GOAT` transmitter and receiver pipeline, `goat-cast` uses a **100% pure-Java Zenoh 1.x wire-protocol transport** (`io.mdudel.zenoh.purejava`) with **zero Rust/C JNI (`zenoh-java`) dependencies**, making it trivial for third-party Java developers to embed into services, tactical gateways, refrigerators and desktop applications.
 
+[Build the project](#building-the-project) to run the Maven tests and produce the two JARs.
+
 ---
 
 ## Key Capabilities
@@ -92,10 +94,11 @@ Default `<anchor>` is `usareur-af/g6`. Unless overridden via `GoatTransmitterCon
 
 ## Building the Project
 
- Prerequisites: **JDK 17+** (JDK 17 or JDK 21) and **Apache Maven 3.8+**.
+Use Git, **JDK 17 or 21** and **Apache Maven 3.8+**. If you already have a checkout, run the last command from its root.
 
 ```bash
-cd D:\dev\projects\goat-cast
+git clone https://github.com/USAREUR-AF/goat-cast.git
+cd goat-cast
 mvn clean package
 ```
 
