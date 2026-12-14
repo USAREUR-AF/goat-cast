@@ -127,10 +127,10 @@ public final class GoatCastLauncher {
                     Stanag4609SampleGenerator.generateOrbitSampleTs(defaultTs, "REAPER-11", 12, 15);
                 }
                 EmbeddedZenohRouter router;
-                Path ca = Paths.get("certs/ca.pem");
-                Path rCert = Paths.get("certs/router.pem");
-                Path rKey = Paths.get("certs/router.key");
-                if (Files.isReadable(ca) && Files.isReadable(rCert) && Files.isReadable(rKey)) {
+                Path ca = TacticalMapLayerEngine.findExistingAssetPath("certs/ca.pem");
+                Path rCert = TacticalMapLayerEngine.findExistingAssetPath("certs/router.pem");
+                Path rKey = TacticalMapLayerEngine.findExistingAssetPath("certs/router.key");
+                if (ca != null && rCert != null && rKey != null) {
                     router = EmbeddedZenohRouter.startMtls("127.0.0.1", 0, ca, rCert, rKey);
                 } else {
                     router = EmbeddedZenohRouter.startTcp("127.0.0.1", 0);

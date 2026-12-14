@@ -1,5 +1,9 @@
 # GOAT-Cast: Pure-Java STANAG 4609 Video & KLV SDK for GOAT Zenoh (mTLS)
 
+<p align="center">
+  <img src="img/fmv-sim-logo-v4.png" alt="GOAT-Cast (Java) Logo" width="320" />
+</p>
+
 `goat-cast` is a standalone Java 17+ client library and developer reference suite for publishing and subscribing to **NATO STANAG 4609** Full Motion Video (ISO/IEC 13818-1 MPEG-2 Transport Stream + H.264/H.265 video + MISB ST 0601, ST 0102, and ST 0903 KLV metadata) over **Eclipse Zenoh 1.x** using **mutual TLS (mTLS)**.
 
 Extracted from SkyLord's `FMV - GOAT` transmitter and receiver pipeline, `goat-cast` uses a **100% pure-Java Zenoh 1.x wire-protocol transport** (`io.mdudel.zenoh.purejava`) with **zero Rust/C JNI (`zenoh-java`) dependencies**, making it trivial for third-party Java developers to embed into services, tactical gateways, refrigerators and desktop applications.
@@ -33,8 +37,10 @@ goat-cast/
 ├── pom.xml                                      # Java 17 Maven build + shaded uber-jar
 ├── certs/                                       # Pre-generated local test mTLS certs (CA, router, sender, receiver)
 ├── data/
-│   └── baltic_recon_demo_short.ts               # Bundled 1280x720 HD STANAG 4609 test stream (SKYDIO-01, 47 KLV tags)
+│   ├── baltic_recon_demo_short.ts               # Bundled 1280x720 HD STANAG 4609 test stream (SKYDIO-01, 47 KLV tags)
+│   └── maps/                                    # Offline GeoJSON base maps (world.geo.json, europe.geo.json, countries.geojson)
 ├── img/
+│   ├── fmv-sim-logo-v4.png                      # Project README logo
 │   ├── icon.png                                 # Suite launcher icon (200x200)
 │   ├── icon_pub_32px.png / 96px / 200px.png     # Transmitter / Publisher multi-DPI window & taskbar icons
 │   ├── icon_sub_32px.png / 96px / 200px.png     # Receiver / Subscriber multi-DPI window & taskbar icons
@@ -66,6 +72,7 @@ goat-cast/
     │   │   ├── GoatCastLauncher.java            # Uber-jar entry point (tx, rx, loopback, generate-sample)
     │   │   ├── GoatCastTransmitterDemo.java     # Demo 1: .ts -> GOAT Zenoh mTLS publisher (GUI + CLI)
     │   │   ├── GoatCastReceiverDemo.java        # Demo 2: 3-panel video + map + telemetry subscriber
+    │   │   ├── TacticalMapLayerEngine.java      # Async OGC WMS 1.1.1 tile cache & offline GeoJSON loader
     │   │   ├── DemoIcons.java                   # Multi-DPI pub/sub icon loader for titlebar, Alt+Tab & taskbar
     │   │   └── EmbeddedZenohRouter.java         # Lightweight pure-Java mTLS/TCP Zenoh 1.x test router
     │   └── io/mdudel/zenoh/purejava/            # Zero-dependency pure-Java Zenoh 1.x wire protocol
@@ -328,7 +335,7 @@ java -jar target/goat-cast-1.0.0-all.jar rx
 Configure the Zenoh mTLS endpoint, video key expression (`volatile/your-long-awful-uid/g6/stream/fmv/ts/v1/*`), companion KLV key (`volatile/your-long-awful-uid/g6/stream/fmv/klv/v1/*`), and client certificates (`certs/ca.pem`, `certs/receiver.pem`, `certs/receiver.key`), then click **Connect & Subscribe**:
 
 - **Panel 1 (Left - Live Video Stream)**: Displays the live decoded H.264/H.265 video stream with UAS callsign, color-coded MISB ST 0102 classification badge, resolution, live FPS, and frame count.
-- **Panel 2 (Center - UAS Presentation & Sensor Footprint Map)**: Interactive 2D WGS-84 map (`drag` to pan, `mouse wheel` to zoom, `Auto-Follow UAS`, `Fit View`) showing the rotated UAS aircraft icon, flight trail, translucent 4-corner ground sensor footprint, dashed boresight line, frame-center stare reticle, and projected ST 0903 VMTI targets.
+- **Panel 2 (Center - UAS Presentation & Sensor Footprint Map)**: Interactive 2D WGS-84 map (`drag` to pan, cursor-anchored `mouse wheel` to zoom, `Base:` online OGC WMS 1.1.1 OpenStreetMap / Tactical Gray / Topographic / Sentinel-2 Satellite / Custom WMS + offline `data/maps/*.geojson` base maps, `Borders`, `Auto-Follow`, and `Center on Source`) showing the rotated UAS aircraft icon, flight trail, translucent 4-corner ground sensor footprint, dashed boresight line, frame-center stare reticle, and projected ST 0903 VMTI targets.
 - **Panel 3 (Right - Stream Telemetry & MISB KLV Data)**: Displays structured platform/sensor/footprint metrics at the top and a live scrollable table of all decoded MISB ST 0601 / ST 0102 / ST 0903 KLV tags underneath.
 
 ---
